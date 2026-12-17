@@ -2,7 +2,7 @@
 %% Projecting on a hyperbolicty cone using DDS.
 %% Comparing DDS and Frank-Wolf
 
-%% Copyright (c) 2025, by
+%% Copyright (c) 2026, by
 %% Mehdi Karimi
 %% Levent Tuncel
 %% %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -17,6 +17,13 @@
 
 
  clearvars Z A b cons;
+ %% Set up the required paths
+
+scriptDir = fileparts(mfilename('fullpath'));
+scriptDir_table = fileparts(scriptDir);
+
+addpath(scriptDir_table);
+addpath(scriptDir);
 
  NK=[  20   5;  
        20   10;
@@ -32,6 +39,7 @@
        200  10;
        200  20;
        200  30;
+       200  40;
        500  10;
        500  20;
        500  30;
@@ -42,25 +50,70 @@
        1000 40
     ];
 
- if exist('short_version', 'var')
-    if short_version
-        NK = NK([1:5 7:14],:);
+ %% Table settings
+
+table_num = 2;
+num_columns = 14;
+total_rows = size(NK,1);
+
+%% Determine the rows to generate
+
+if ~exist('selected_rows', 'var') || isequal(selected_rows, 0)
+
+    row_indices = 1:total_rows;
+
+    % Generate a smaller table if short_version is enabled
+    if exist('short_version', 'var') && short_version
+        row_indices = 1:min(2,total_rows);
     end
- end
 
+else
 
-if ~exist('scriptDir_table', 'var')
-    scriptDir_table = fileparts(mfilename('fullpath'));   
+    row_indices = selected_rows(:)';
+
+    assert(all(row_indices >= 1 & ...
+               row_indices <= total_rows & ...
+               row_indices == floor(row_indices)), ...
+           'Selected row number is outside the table range.');
+
 end
 
-outfile = fullfile(scriptDir_table,  'Table-2.txt');
-fid = fopen(outfile,'a');  % open file in append mode
-fprintf(fid, '\n');
+%% Set up the output directory
+
+if ~exist('scriptDir_table', 'var')
+    scriptDir_table = fileparts(mfilename('fullpath'));
+end
+
+if ~exist('resultsDir', 'var')
+    resultsDir = fullfile(scriptDir_table, 'Results');
+end
+
+if ~isfolder(resultsDir)
+    mkdir(resultsDir);
+end
+
+%% Determine the output filename
+
+base_filename = get_table_filename( ...
+    table_num, row_indices, total_rows);
+
+outfile = fullfile(resultsDir, [base_filename '.txt']);
+
+fid = fopen(outfile, 'w');
+
+assert(fid ~= -1, 'Unable to open the output file.');
+
+%% Storage for numerical results
+
+results = NaN(numel(row_indices), num_columns);
 
 n_test = 10;
 
-for it=1:size(NK,1)
-    
+for r = 1:length(row_indices)
+
+    it = row_indices(r);
+
+    fprintf('\nGenerating paper row %d\n', it);
     iter_c = [];
     time_DDS = [];
     time_FW_1 = [];
@@ -113,16 +166,80 @@ for it=1:size(NK,1)
     end
 
    
-    if flag_FW ~= 0   % If FW fails. 
-        fprintf(fid, '(%d,%d)  &   %.1e   & %.2f$\\pm$%.2f & %.2e$\\pm$%.2e  &  %.2f$\\pm$%.2f & %.2e$\\pm$%.2e  &  %.1f$\\pm$%.1f & %.2f$\\pm$%.2f   \\\\ \\hline\n', ...
-        num_var, deg, nchoosek(num_var,deg),  mean(time_FW_1), std(time_FW_1), mean(err_1), std(err_1), mean(time_FW_2), ...
-             std(time_FW_2), mean(err_2), std(err_2), mean(iter_c),std(iter_c), mean(time_DDS), std(time_DDS));
+    % Store problem parameters
+    results(it,1:2) = [num_var, deg];
+    
+    % Store DDS results
+    results(it,11:14) = [mean(iter_c), std(iter_c), ...
+                         mean(time_DDS), std(time_DDS)];
+    
+    if flag_FW ~= 0
+    
+        % Store FW results
+        results(it,3:10) = ...
+            [mean(time_FW_1), std(time_FW_1), ...
+             mean(err_1), std(err_1), ...
+             mean(time_FW_2), std(time_FW_2), ...
+             mean(err_2), std(err_2)];
+    
+        FW_status{it} = 'Success';
+    
+        % Generate LaTeX row
+        fprintf(fid, ['(%d,%d)' ...
+            '& %.2f$\\pm$%.2f & %.2e$\\pm$%.2e ' ...
+            '& %.2f$\\pm$%.2f & %.2e$\\pm$%.2e ' ...
+            '& %.1f$\\pm$%.1f & %.2f$\\pm$%.2f ' ...
+            '\\\\ \\hline\n'], results(it,:));
+    
     else
-        fprintf(fid, '(%d,%d)  &   %.1e    & \\multicolumn{2}{|c|}{Numerical Failure}   &  \\multicolumn{2}{|c|}{Numerical Failure}  &  %.1f$\\pm$%.1f & %.2f$\\pm$%.2f   \\\\ \\hline\n', ...
-        num_var, deg, nchoosek(num_var,deg),   ...
-               mean(iter_c),std(iter_c), mean(time_DDS), std(time_DDS));
+    
+        FW_status{it} = 'Failure';
+    
+        % Generate LaTeX row for FW failure
+        fprintf(fid, ['(%d,%d)  ' ...
+            '& \\multicolumn{2}{|c|}{Numerical Failure} ' ...
+            '& \\multicolumn{2}{|c|}{Numerical Failure} ' ...
+            '& %.1f$\\pm$%.1f & %.2f$\\pm$%.2f ' ...
+            '\\\\ \\hline\n'], results(it,[1:2,11:14]));
+    
     end
     
     
 end
 fclose(fid);
+
+%% Create MATLAB table
+
+T2 = array2table(results(row_indices,:), 'VariableNames', ...
+    {'n', 'k', ...
+     'FW Mean Time (1e-2)', ...
+     'FW Std Time (1e-2)', ...
+     'FW Mean Error (1e-2)', ...
+     'FW Std Error (1e-2)', ...
+     'FW Mean Time (1e-4)', ...
+     'FW Std Time (1e-4)', ...
+     'FW Mean Error (1e-4)', ...
+     'FW Std Error (1e-4)', ...
+     'DDS Mean Iterations', ...
+     'DDS Std Iterations', ...
+     'DDS Mean Time', ...
+     'DDS Std Time'});
+
+% Add experiment numbers
+T2 = addvars(T2, row_indices(:), ...
+    'Before', 1, 'NewVariableNames', 'No.');
+
+% Display the table
+fprintf('\n====================================================\n');
+fprintf('Final results for Table 2\n');
+fprintf('====================================================\n\n');
+
+disp(T2);
+
+% Save CSV file
+writetable(T2, ...
+    fullfile(resultsDir, [base_filename '.csv']));
+
+% Save MATLAB table
+save(fullfile(resultsDir, [base_filename '.mat']), 'T2');
+
